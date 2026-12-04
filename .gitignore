@@ -1,0 +1,13 @@
+# PyInstaller output (the exe is published on the Releases page)
+build/
+dist/
+__pycache__/
+
+# Per-user: holds the path to your Windower folder
+config.txt
+
+# Backups and local data
+*.bak
+*.bak*
+addon/RemoteEquip/icons/
+addon/RemoteEquip/data/
