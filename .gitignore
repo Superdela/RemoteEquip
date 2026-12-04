@@ -1,4 +1,4 @@
-# PyInstaller output (the exe is published on the Releases page)
+# PyInstaller output (the finished exe is copied to the repo root)
 build/
 dist/
 __pycache__/
