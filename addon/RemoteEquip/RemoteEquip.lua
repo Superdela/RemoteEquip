@@ -1,5 +1,5 @@
 _addon.name = 'RemoteEquip'
-_addon.version = '1.5.0'
+_addon.version = '1.6.0'
 _addon.commands = {'remoteequip'}
 _addon.author = 'Psyn'
 
@@ -8,6 +8,24 @@ local packets = require('packets')
 local socket = require('socket')
 local icon_extractor = require('icon_extractor')
 local res = require('resources')
+local ok_ext, extdata = pcall(require, 'extdata')
+
+-- augments on one item (from its extdata), as text lines; nil if none
+local function augments_of(it)
+    if not ok_ext or type(it) ~= 'table' or type(it.extdata) ~= 'string' or #it.extdata ~= 24 then return nil end
+    local ok, dec = pcall(extdata.decode, it)
+    if not ok or type(dec) ~= 'table' or type(dec.augments) ~= 'table' then return nil end
+    local rank = (type(dec.rank) == 'number' and dec.rank > 0) and dec.rank or nil
+    local out = {}
+    for _, a in ipairs(dec.augments) do
+        if type(a) == 'string' and a ~= '' and a:lower() ~= 'none' then
+            if rank and a:match('^Path:') then a = a .. ' Rank ' .. tostring(rank) end
+            out[#out + 1] = (a:gsub('[|\t\n\1\2]', ' '))
+        end
+    end
+    return #out > 0 and out or nil
+end
+local function aug_text(augs) return augs and table.concat(augs, '\1') or '' end
 
 -- UDP Outbound Socket (sends state to Python viewer on port 19890)
 -- The viewer also replies straight to this socket (REFRESH, LIST, EQUIP), so every
@@ -55,8 +73,9 @@ local slot_names = {
 local visual_slots = { 0, 1, 2, 3, 4, 9, 11, 12, 5, 6, 13, 14, 15, 10, 7, 8 }
 
 local current_equip = {}
+local locked = {}          -- slot id -> true while we have it disabled in GearSwap (//gs disable <slot>)
 for i = 0, 15 do
-    current_equip[i] = { item_id = 0, count = 0 }
+    current_equip[i] = { item_id = 0, count = 0, augs = nil }
 end
 
 -- Ensure icons directory exists inside RemoteEquip addon folder
@@ -82,9 +101,11 @@ local function send_state()
     if not player or not player.name then return end
 
     local entries = {}
+    local augs = {}
     for _, slot_id in ipairs(visual_slots) do
         local slot = current_equip[slot_id]
         table.insert(entries, string.format('%d:%d', slot.item_id, slot.count))
+        augs[#augs + 1] = aug_text(slot.augs)
     end
 
     -- SP recasts in whole seconds (0 = ready)
@@ -106,9 +127,15 @@ local function send_state()
     local items = windower.ffxi.get_items() or {}
     local gil = items.gil or 0
 
-    -- name|gear|sp1,sp2|count,max|job|gil
-    local payload = string.format('%s|%s|%d,%d|%d,%d|%s|%d', player.name, table.concat(entries, ','),
-        sp1, sp2, inv_count, inv_max, job, gil)
+    -- visual indexes of the slots locked in GearSwap
+    local locks = {}
+    for vis, slot_id in ipairs(visual_slots) do
+        if locked[slot_id] then locks[#locks + 1] = tostring(vis - 1) end
+    end
+
+    -- name|gear|sp1,sp2|count,max|job|gil|augments (per slot: \2 between slots, \1 between lines)|locked
+    local payload = string.format('%s|%s|%d,%d|%d,%d|%s|%d|%s|%s', player.name, table.concat(entries, ','),
+        sp1, sp2, inv_count, inv_max, job, gil, table.concat(augs, '\2'), table.concat(locks, ','))
     udp:send(payload)
     last_send = os.time()
 end
@@ -128,11 +155,13 @@ local function refresh_all()
             local item_id = item_data and item_data.id or 0
             current_equip[slot_id].item_id = item_id
             current_equip[slot_id].count = item_data and item_data.count or 1
+            current_equip[slot_id].augs = augments_of(item_data)
 
             check_and_extract_icon(item_id)
         else
             current_equip[slot_id].item_id = 0
             current_equip[slot_id].count = 0
+            current_equip[slot_id].augs = nil
         end
     end
     send_state()
@@ -174,8 +203,8 @@ local function send_list(vis)
                 if item and has_flag(item.slots, slot_id) and has_flag(item.jobs, job_id)
                         and (item.level or 1) <= job_lvl then
                     local equipped = (it.status == 5) and 1 or 0
-                    rows[#rows + 1] = { item.en, string.format('%d\t%d\t%d\t%d\t%s\t%s',
-                        it.id, bag, i, equipped, BAG_SHORT[bag] or tostring(bag), item.en) }
+                    rows[#rows + 1] = { item.en, string.format('%d\t%d\t%d\t%d\t%s\t%s\t%s',
+                        it.id, bag, i, equipped, BAG_SHORT[bag] or tostring(bag), item.en, aug_text(augments_of(it))) }
                     check_and_extract_icon(it.id)
                 end
             end
@@ -205,6 +234,14 @@ local function handle_viewer_msg(msg)
         send_list(tonumber(a))
     elseif cmd == 'EQUIP' then
         do_equip(tonumber(a), tonumber(b), tonumber(c))
+    elseif cmd == 'LOCK' or cmd == 'UNLOCK' then
+        -- right-click menu: //gs disable <slot> / //gs enable <slot>
+        local slot_id = visual_slots[(tonumber(a) or -1) + 1]
+        if slot_id then
+            windower.send_command('gs ' .. (cmd == 'LOCK' and 'disable ' or 'enable ') .. slot_names[slot_id])
+            locked[slot_id] = (cmd == 'LOCK') or nil
+            schedule_refresh(0.3)
+        end
     end
     return false
 end

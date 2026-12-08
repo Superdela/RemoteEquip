@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#071022">
+<title>RemoteEquip</title>
+<link rel="icon" href="/favicon.ico">
+<style>
+  /* Cinzel (FFXII-style), served by RemoteEquip itself */
+  @font-face { font-family: Cinzel; src: url(/fonts/Cinzel.ttf) format("truetype"); font-weight: 400 900; font-display: swap; }
+  /* B2 crystal style, like Errand and Gambit */
+  :root { --bg: #071022; --glow1: #1d5f7a; --glow2: #1b2f5e88; --gold: #f0dfa8; --gold-glow: #f0dfa877;
+          --cy: #8eeaff; --cy-soft: #2fd0ff44; --muted: #7fb8d0; --ok: #5fffb0; --warn: #ffc46a; --bad: #ff8a8a;
+          --s: 40px; }   /* slot size: 32px icon + frame, real size */
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; }
+  body { font-family: Cinzel, Georgia, serif; color: #e8f4ff; overflow: hidden;
+         background: radial-gradient(ellipse at 15% -10%, var(--glow1) 0%, transparent 55%),
+                     radial-gradient(ellipse at 100% 110%, var(--glow2) 0%, transparent 50%), var(--bg); }
+  header { height: 46px; display: flex; align-items: center; gap: 10px; padding: 0 14px; }
+  .logo { width: 26px; height: 26px; filter: drop-shadow(0 0 6px #2fd0ff55); }
+  .brand { font-size: 13px; letter-spacing: .3em; font-weight: 700; color: var(--gold); text-shadow: 0 0 10px var(--gold-glow); }
+  .muted { color: var(--muted); font-size: 12px; }
+  .grow { flex: 1; }
+  .btn { border: 1px solid var(--cy-soft); background: #2fd0ff14; color: #eafcff; border-radius: 12px; padding: 5px 13px;
+         font: 600 12px Cinzel, Georgia, serif; cursor: pointer; }
+  .btn:hover { background: #2fd0ff26; }
+  .vsel { display: flex; gap: 4px; }
+  .vsel .btn.on { background: linear-gradient(#2a6fb8, #173a7a); border-color: var(--gold); }
+  #err { margin: 0 14px 8px; padding: 7px 12px; border: 1px solid #ff8a8a66; border-radius: 12px; color: var(--bad); background: #ff8a8a12; font-size: 13px; display: none; }
+  #cards { display: grid; justify-content: safe center; align-content: safe center; gap: 14px;
+           padding: 6px 14px 14px; height: calc(100% - 46px); overflow: auto; }
+  .empty { margin: 40px auto; color: var(--muted); text-align: center; line-height: 1.8; }
+
+  .card.drag { opacity: .35; }
+  .card.over { outline: 2px dashed var(--gold); outline-offset: 3px; }
+  .card .bub { cursor: grab; }
+  .card { position: relative; border: 1px solid var(--cy-soft); border-radius: 16px; padding: 10px;
+          background: linear-gradient(180deg, #2fd0ff16, #00000038); box-shadow: 0 0 18px #2fd0ff14, inset 0 1px 0 #ffffff12; }
+  .grid { display: grid; grid-template-columns: repeat(4, var(--s)); gap: calc(var(--s) * .09); }
+  .slot { width: var(--s); height: var(--s); border-radius: calc(var(--s) * .2); border: 1px solid #2fd0ff2e; cursor: pointer;
+          background: radial-gradient(circle at 50% 35%, #16365a, #050b18); display: flex; align-items: center; justify-content: center;
+          transition: box-shadow .15s, border-color .15s; }
+  .slot:hover { border-color: var(--cy); box-shadow: 0 0 10px #2fd0ff66; }
+  .slot img { width: calc(var(--s) * .8); height: calc(var(--s) * .8); image-rendering: pixelated; }
+  .slot .lbl { font-size: calc(var(--s) * .2); color: #3f5d7c; text-align: center; line-height: 1; }
+  .stats { display: grid; grid-template-columns: 1fr 1fr; gap: 5px; margin-top: 9px; }
+  .pill { font-size: calc(9px + var(--s) * .06); font-weight: 700; padding: 3px 8px; border-radius: 10px; border: 1px solid;
+          white-space: nowrap; text-align: center; font-variant-numeric: tabular-nums; }
+  .d { font-family: "Segoe UI", system-ui, sans-serif; font-weight: 700; }
+  .ready { color: var(--ok); border-color: #5fffb066; background: #5fffb014; text-shadow: 0 0 6px #5fffb088; }
+  .wait  { color: var(--warn); border-color: #ffc46a55; background: #ffc46a10; }
+  .dim   { color: #6d7f99; border-color: #ffffff1c; }
+  .inv   { color: var(--cy); border-color: var(--cy-soft); background: #2fd0ff10; }
+  .near  { color: var(--warn); border-color: #ffc46a66; background: #ffc46a14; }
+  .full  { color: var(--bad); border-color: #ff8a8a77; background: #ff8a8a18; text-shadow: 0 0 6px #ff8a8a88; }
+  .gil   { color: var(--gold); border-color: #f0dfa855; background: #f0dfa810; text-shadow: 0 0 6px var(--gold-glow); }
+
+  /* name bubbles: three looks to pick from (buttons top right) */
+  .bub { display: flex; align-items: center; gap: 6px; margin-bottom: 9px; }
+  .nm { font-weight: 700; color: var(--gold); text-shadow: 0 0 8px var(--gold-glow); font-size: calc(11px + var(--s) * .07); white-space: nowrap; }
+  .job { font-size: calc(9px + var(--s) * .05); font-weight: 700; color: var(--cy); white-space: nowrap; }
+  /* A: pill bubble across the top */
+  .va .bub { padding: 4px 12px; border-radius: 14px; border: 1px solid #f0dfa855; background: linear-gradient(90deg, #f0dfa81c, #2fd0ff0c); justify-content: space-between; }
+  /* B: FFXII menu tab floating on the top edge */
+  .vb .card { margin-top: 14px; padding-top: 22px; }
+  .vb .bub { position: absolute; top: -14px; left: 50%; transform: translateX(-50%); margin: 0; padding: 4px 16px; border-radius: 14px;
+             background: linear-gradient(#2a6fb8, #173a7a); border: 1px solid var(--gold); box-shadow: 0 0 12px #2fd0ff55; }
+  .vb .job { color: #cfeeff; }
+  /* C: glowing job orb + name */
+  .vc .bub { gap: 9px; }
+  .vc .job { width: calc(26px + var(--s) * .2); height: calc(26px + var(--s) * .2); border-radius: 50%; display: flex; align-items: center;
+             justify-content: center; font-size: calc(8px + var(--s) * .05); color: #1a1530; flex: none;
+             background: radial-gradient(circle at 35% 30%, #ffffff, #8eeaff 45%, #2f6fbf); box-shadow: 0 0 12px #2fd0ff99; }
+  .vc .job .sj { display: none; }
+
+  /* equip list */
+  #veil { position: fixed; inset: 0; display: none; z-index: 9; }
+  #veil.on { display: block; }
+  #pick { position: fixed; min-width: 280px; max-width: 92vw; max-height: 70vh; overflow: auto; border-radius: 16px;
+          border: 1px solid var(--cy-soft); background: #0b1a33f4; box-shadow: 0 0 30px #2fd0ff33; padding: 6px; }
+  #pick .ttl { color: var(--gold); font-weight: 700; padding: 6px 8px 8px; font-size: 13px; }
+  .row { display: flex; align-items: center; gap: 9px; padding: 4px 7px; border-radius: 10px; cursor: pointer; }
+  .row:hover:not(.worn) { background: #2fd0ff1c; }
+  .row.worn { opacity: .45; cursor: default; }
+  .row img, .row .ph { width: 32px; height: 32px; image-rendering: pixelated; border-radius: 7px; background: #050b18; flex: none; }
+  .row .n { flex: 1; font-size: 13px; } .row .b { font-size: 11px; font-weight: 700; color: var(--cy); }
+  .none { color: var(--muted); padding: 10px; font-size: 13px; }
+
+  /* item card: hover a slot or a list row (hold on a phone) - laid out like the in-game item window */
+  #tip { position: fixed; z-index: 20; display: none; pointer-events: none; width: max-content; max-width: min(340px, 94vw);
+         padding: 9px 12px 10px; border-radius: 6px; border: 1px solid #9fb8e8aa;
+         background: linear-gradient(180deg, #1c2a5af2, #0d1636f2); box-shadow: 0 0 0 1px #00000088, 0 6px 22px #000c;
+         font: 13px/1.35 "Segoe UI", system-ui, sans-serif; color: #f2f4ff; }
+  #tip.on { display: block; }
+  #tip .hd { display: flex; align-items: center; gap: 9px; margin-bottom: 5px; }
+  #tip .hd img, #tip .hd .ph { width: 32px; height: 32px; image-rendering: pixelated; flex: none; border-radius: 4px; background: #050b18; }
+  #tip .tn { font-weight: 700; font-size: 14px; }
+  #tip .sr { color: #d8deff; }
+  #tip .ds { white-space: pre-line; margin: 3px 0; }
+  #tip .ag { color: #9fdcff; white-space: pre-line; }
+  #tip .lv { margin-top: 4px; color: #d8deff; }
+  #tip .il { color: #ffe9a8; }
+  /* right-click menu */
+  #rmenu { position: fixed; z-index: 30; display: none; min-width: 220px; padding: 5px; border-radius: 12px;
+           border: 1px solid var(--gold); background: #0b1a33f6; box-shadow: 0 0 24px #000c, 0 0 10px var(--gold-glow); }
+  #rmenu.on { display: block; }
+  #rmenu .mt { color: var(--gold); font-weight: 700; font-size: 12px; padding: 5px 9px 6px; }
+  #rmenu .mi { padding: 7px 10px; border-radius: 8px; cursor: pointer; font-size: 13px; }
+  #rmenu .mi:hover { background: #2fd0ff22; }
+  #rmenu .mk { display: block; font: 11px "Segoe UI", system-ui, sans-serif; color: var(--muted); }
+  /* slot locked in GearSwap (gs disable): greyed out, dashed frame, small lock */
+  .slot.lk { position: relative; border: 1px dashed #8a93a6; background: radial-gradient(circle at 50% 35%, #262c38, #0b0e14); }
+  .slot.lk img { filter: grayscale(.85) brightness(.6); }
+  .slot.lk::after { content: '\1F512'; position: absolute; right: -3px; top: -5px; font-size: 11px; filter: grayscale(.3); }
+  #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 40; display: none; padding: 7px 14px;
+           border-radius: 12px; background: #0b1a33f4; border: 1px solid var(--cy-soft); font: 13px "Segoe UI", system-ui, sans-serif; }
+  #toast.on { display: block; }
+</style>
+</head>
+<body class="vb">
+<header>
+  <img class="logo" src="/favicon.ico" alt=""><span class="brand">REMOTEEQUIP</span>
+  <span class="muted" id="sum"></span>
+  <span class="grow"></span>
+  <button class="btn" onclick="refresh()">Refresh</button>
+</header>
+<div id="err"></div>
+<div id="cards"></div>
+<div id="veil" onclick="if(event.target===this)closePick()"><div id="pick"></div></div>
+<div id="tip"></div>
+<div id="rmenu"></div>
+<div id="toast"></div>
+<script>
+const DEMO = /[?&]demo/.test(location.search);
+let S = {cards: [], slots: []}, skew = 0, lastKey = '';
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+
+// name bubble style: A / B / C, remembered
+// B (FFXII tab on the card's top edge) is the chosen look; ?v=a / ?v=c still show the others
+let V = new URLSearchParams(location.search).get('v') || 'b';
+function setV(v) {
+  V = v;
+  document.body.className = 'v' + v;
+  lastKey = ''; render();
+}
+
+// Cinzel's 1 looks like an I, so numbers use a plain font
+const D = s => String(s).replace(/[\d.,:/]+/g, '<span class="d">$&</span>');
+function gil(g) { return D(g >= 1e7 ? (g / 1e6).toFixed(1) + 'M' : g.toLocaleString('en-US') + 'g'); }
+function sp(end, i) {
+  if (!end) return `<span class="pill dim">SP${D(i + 1)} --</span>`;
+  const left = Math.round(end[i] - (Date.now() / 1000 + skew));
+  if (left <= 0) return `<span class="pill ready">SP${D(i + 1)} Ready</span>`;
+  return `<span class="pill wait">SP${D(i + 1)} ${D(String(Math.floor(left / 60)).padStart(2, '0') + ':' + String(left % 60).padStart(2, '0'))}</span>`;
+}
+function inv(v) {
+  if (!v) return '<span class="pill dim">Inv --</span>';
+  const [c, m] = v, cls = m <= 0 ? 'dim' : c >= m ? 'full' : c >= m - 5 ? 'near' : 'inv';
+  return `<span class="pill ${cls}">Inv ${D(c + '/' + m)}</span>`;
+}
+function icon(id) { return id && id !== 65535 ? `<img src="/icon/${id}.png" alt="" onerror="this.style.visibility='hidden'">` : ''; }
+function jobHtml(job) {
+  const [m, s] = String(job || '').split('/');
+  return m ? `<span class="job">${esc(m)}<span class="sj">${s ? '/' + esc(s) : ''}</span></span>` : '';
+}
+
+// gear stays its real size (32px icons); the cards sit in a near-square block in the middle of the
+// window: rows = floor(sqrt(n)), columns = the rest (6 = 3x2, 8 = 4x2, 9 = 3x3)
+function fit() {
+  const n = S.cards.length;
+  if (!n) return;
+  const rows = Math.max(1, Math.floor(Math.sqrt(n)));
+  document.getElementById('cards').style.gridTemplateColumns = `repeat(${Math.ceil(n / rows)}, max-content)`;
+}
+
+function render() {
+  const box = document.getElementById('cards');
+  document.getElementById('sum').textContent = S.cards.length ? S.cards.length + ' online' : '';
+  if (!S.cards.length) {
+    box.innerHTML = '<div class="empty">No characters online.<br><span class="muted">On each character: //lua load RemoteEquip</span></div>';
+    return;
+  }
+  box.innerHTML = S.cards.map(c =>
+    `<div class="card" draggable="true" data-name="${esc(c.name)}"><div class="bub" data-who="${esc(c.name)}"><span class="nm">${esc(c.name)}</span>${jobHtml(c.job)}</div><div class="grid">` +
+    S.slots.map((s, i) => `<div class="slot${(c.locked || []).includes(i) ? ' lk' : ''}" data-card="${esc(c.name)}" data-i="${i}" title="${c.gear[i] ? '' : s}" onclick="openPick(event,'${esc(c.name)}',${i})">${icon(c.gear[i]) || `<span class="lbl">${s}</span>`}</div>`).join('') +
+    `</div><div class="stats">${sp(c.sp_end, 0)}${inv(c.inv)}${sp(c.sp_end, 1)}<span class="pill gil">${c.gil != null ? gil(c.gil) : '--'}</span></div></div>`).join('');
+  fit();
+}
+
+async function getState() {
+  if (!DEMO) return (await fetch('/api/state')).json();
+  const now = Date.now() / 1000, ids = [10286, 10752, 10772, 10791, 10819, 10821, 10822, 10826, 10840, 10950, 10957, 11039, 11051, 11145, 11149, 11220];
+  const ch = [['Balthier', 'COR/DNC', 70, 0, 12345678], ['Penelo', 'GEO/RDM', 79, 1300, 845210], ['Vaan', 'BRD/DNC', 80, 0, 31500000],
+              ['Basch', 'WHM/SCH', 64, 2400, 2210400], ['Ashe', 'SAM/WAR', 76, 30, 99000], ['Fran', 'COR/DNC', 52, 0, 5400000]];
+  return {now, error: '', slots: ["Main", "Sub", "Range", "Ammo", "Head", "Neck", "L.Ear", "R.Ear", "Body", "Hands", "L.Ring", "R.Ring", "Back", "Waist", "Legs", "Feet"],
+          cards: ch.map(([name, job, n, sp1, g], k) => ({name, job, inv: [n, 80], gil: g, sp_end: [now + sp1, now + 3600 - k * 400],
+                 gear: ids.map((x, i) => (i === 2 && k % 2) ? 0 : ids[(i + k * 3) % ids.length])}))};
+}
+async function poll() {
+  try {
+    const r = await getState();
+    skew = r.now - Date.now() / 1000; S = r;
+    sortCards();
+    const e = document.getElementById('err'); e.style.display = r.error ? 'block' : 'none'; e.textContent = r.error || '';
+    const key = JSON.stringify(r.cards.map(c => [c.name, c.job, c.gear, c.inv, c.gil, c.augs, c.locked]));
+    if (key !== lastKey) { lastKey = key; render(); }
+  } catch (e) {}
+}
+setV(V);
+setInterval(poll, 1000); poll();
+setInterval(() => {               // tick the SP timers without rebuilding the cards
+  document.querySelectorAll('.card').forEach((el, k) => {
+    const c = S.cards[k]; if (!c) return;
+    const p = el.querySelectorAll('.stats .pill');
+    if (p.length === 4) { p[0].outerHTML = sp(c.sp_end, 0); p[2].outerHTML = sp(c.sp_end, 1); }
+  });
+}, 1000);
+function refresh() { if (!DEMO) fetch('/api/refresh', {method: 'POST'}); }
+document.addEventListener('keydown', e => { if (e.key === 'F5') { e.preventDefault(); refresh(); } if (e.key === 'Escape') closePick(); });
+function closePick() { document.getElementById('veil').classList.remove('on'); tipHide(); }
+async function openPick(ev, name, idx) {
+  const box = document.getElementById('pick'), rect = ev.currentTarget.getBoundingClientRect();
+  box.innerHTML = `<div class="ttl">${esc(name)} - ${S.slots[idx]}</div><div class="none">Asking ${esc(name)}...</div>`;
+  document.getElementById('veil').classList.add('on');
+  const place = () => {
+    let x = rect.right + 8, y = rect.top;
+    if (x + box.offsetWidth > innerWidth) x = Math.max(4, rect.left - box.offsetWidth - 8);
+    if (y + box.offsetHeight > innerHeight) y = Math.max(4, innerHeight - box.offsetHeight - 4);
+    box.style.left = x + 'px'; box.style.top = y + 'px';
+  };
+  place();
+  if (DEMO) return;
+  const r = await (await fetch('/api/list?name=' + encodeURIComponent(name) + '&idx=' + idx)).json();
+  let html = `<div class="ttl">${esc(name)} - ${S.slots[idx]}</div>`;
+  PICK = r.rows || [];
+  if (r.error || !r.rows.length) html += `<div class="none">${r.error ? esc(r.error) : 'Nothing for this job in inventory or wardrobes.'}</div>`;
+  else html += r.rows.map((x, k) => `<div class="row${x.worn ? ' worn' : ''}" data-row="${k}"${x.worn ? '' : ` onclick="equip('${esc(name)}',${idx},${x.bag},${x.index})"`}>` +
+    `${icon(x.id) || '<span class="ph"></span>'}<span class="n">${esc(x.name)}${x.worn ? ' (worn)' : ''}</span><span class="b">${esc(x.where)}</span></div>`).join('');
+  box.innerHTML = html; place();
+}
+// ------------------------------------------------------------------ item cards
+let PICK = [];
+const INFO = {};
+const JOBS = ['', 'WAR', 'MNK', 'WHM', 'BLM', 'RDM', 'THF', 'PLD', 'DRK', 'BST', 'BRD', 'RNG', 'SAM', 'NIN', 'DRG', 'SMN', 'BLU',
+              'COR', 'PUP', 'DNC', 'SCH', 'GEO', 'RUN'];
+const SLOT_BITS = ['Main', 'Sub', 'Range', 'Ammo', 'Head', 'Body', 'Hands', 'Legs', 'Feet', 'Neck', 'Waist', 'Ear', 'Ear', 'Ring', 'Ring', 'Back'];
+const SKILLS = {1: 'Hand-to-Hand', 2: 'Dagger', 3: 'Sword', 4: 'Great Sword', 5: 'Axe', 6: 'Great Axe', 7: 'Scythe', 8: 'Polearm',
+                9: 'Katana', 10: 'Great Katana', 11: 'Club', 12: 'Staff', 25: 'Archery', 26: 'Marksmanship', 27: 'Throwing',
+                41: 'Stringed Instrument', 42: 'Wind Instrument', 45: 'Handbell', 48: 'Fishing'};
+const bit = (m, n) => Math.floor(m / 2 ** n) % 2 === 1;
+async function itemInfo(id) {
+  if (!INFO[id]) INFO[id] = fetch('/api/item?id=' + id).then(r => r.json()).catch(() => ({error: 'offline'}));
+  return INFO[id];
+}
+function races(m) {
+  if (m === 510 || !m) return 'All Races';
+  if (m === 298) return 'Male';          // Hume, Elvaan, Tarutaru male + Galka
+  if (m === 212) return 'Female';        // Hume, Elvaan, Tarutaru female + Mithra
+  const n = [['Hume', 1, 2], ['Elvaan', 3, 4], ['Tarutaru', 5, 6], ['Mithra', 7], ['Galka', 8]];
+  return n.filter(([, ...b]) => b.some(x => bit(m, x))).map(x => x[0]).join(' ');
+}
+function jobs(m) {
+  const on = JOBS.map((j, i) => i && bit(m, i) ? j : '').filter(Boolean);
+  return on.length >= 22 ? 'All Jobs' : on.join('/');
+}
+function cardHtml(id, it, augs) {
+  if (!it || it.error) return `<div class="hd">${icon(id) || '<span class="ph"></span>'}<span class="tn">Item ${id}</span></div><div class="sr">${esc(it && it.error || '')}</div>`;
+  const slot = it.skill && SKILLS[it.skill] ? `(${SKILLS[it.skill]})` : `[${[...new Set(SLOT_BITS.filter((_, n) => bit(it.slots || 0, n)))].join('/')}]`;
+  const desc = String(it.desc || '').replace(/[-]/g, '◆');
+  return `<div class="hd">${icon(id) || '<span class="ph"></span>'}<span class="tn">${esc(it.en)}</span></div>` +
+    `<div class="sr">${esc(slot)} ${esc(races(it.races))}</div>` +
+    (desc ? `<div class="ds">${esc(desc)}</div>` : '') +
+    (augs && augs.length ? `<div class="ag">${augs.map(esc).join('\n')}</div>` : '') +
+    `<div class="lv">Lv.${it.level || 1} ${esc(jobs(it.jobs || 0))}</div>` +
+    (it.item_level ? `<div class="il">&lt;Item Level: ${it.item_level}&gt;${it.superior_level ? ` &lt;Su${it.superior_level}&gt;` : ''}</div>` : '');
+}
+let tipFor = null;
+function tipPlace(x, y) {
+  const t = document.getElementById('tip');
+  let left = x + 16, top = y + 12;
+  if (left + t.offsetWidth > innerWidth - 4) left = Math.max(4, x - t.offsetWidth - 16);
+  if (top + t.offsetHeight > innerHeight - 4) top = Math.max(4, innerHeight - t.offsetHeight - 4);
+  t.style.left = left + 'px'; t.style.top = top + 'px';
+}
+async function tipShow(el, x, y) {
+  let id, augs;
+  if (el.dataset.row != null) { const r = PICK[+el.dataset.row]; if (!r) return; id = r.id; augs = r.augs; }
+  else { const c = S.cards.find(c => c.name === el.dataset.card); if (!c) return; id = c.gear[+el.dataset.i]; augs = (c.augs || [])[+el.dataset.i]; }
+  if (!id || id === 65535) return tipHide();
+  tipFor = el;
+  const it = DEMO ? {en: 'Item ' + id, level: 99, jobs: 8388606, races: 510, slots: 16, item_level: 119, desc: 'DEF:150 HP+90 STR+30\nAccuracy+40 Attack+40'} : await itemInfo(id);
+  if (tipFor !== el) return;
+  const t = document.getElementById('tip');
+  t.innerHTML = cardHtml(id, it, augs);
+  t.classList.add('on');
+  tipPlace(x, y);
+}
+function tipHide() { tipFor = null; document.getElementById('tip').classList.remove('on'); }
+
+// ------------------------------------------------------------------ right-click menu on a gear slot
+const GS_SLOT = ['main', 'sub', 'range', 'ammo', 'head', 'neck', 'left_ear', 'right_ear', 'body', 'hands', 'left_ring', 'right_ring',
+                 'back', 'waist', 'legs', 'feet'];
+let MENU = null;
+const menuOpen = () => document.getElementById('rmenu').classList.contains('on');
+function menuClose() { document.getElementById('rmenu').classList.remove('on'); MENU = null; }
+document.addEventListener('contextmenu', e => {
+  const el = e.target.closest('.slot[data-card]');
+  if (!el) return;
+  e.preventDefault();
+  tipHide();
+  const c = S.cards.find(c => c.name === el.dataset.card), i = +el.dataset.i;
+  if (!c) return;
+  const id = c.gear[i], has = id && id !== 65535, lock = (c.locked || []).includes(i), augs = (c.augs || [])[i] || [];
+  MENU = {name: c.name, i, id, augs};
+  const m = document.getElementById('rmenu');
+  m.innerHTML = `<div class="mt">${esc(c.name)} - ${esc(S.slots[i])}</div>` +
+    (has ? `<div class="mi" onclick="menuDo('unequip')">Unequip</div>` : '') +
+    (has ? `<div class="mi" onclick="menuDo('copy')">Copy item name</div>` : '') +
+    (has && augs.length ? `<div class="mi" onclick="menuDo('copygs')">Copy for GearSwap (with augments)</div>` : '') +
+    `<div class="mi" onclick="menuDo('${lock ? 'unlock' : 'lock'}')">${lock ? 'Unlock' : 'Lock'} ${GS_SLOT[i]}
+       <span class="mk">gs ${lock ? 'enable' : 'disable'} ${GS_SLOT[i]}</span></div>`;
+  m.classList.add('on');
+  let x = e.clientX, y = e.clientY;
+  if (x + m.offsetWidth > innerWidth - 4) x = innerWidth - m.offsetWidth - 4;
+  if (y + m.offsetHeight > innerHeight - 4) y = innerHeight - m.offsetHeight - 4;
+  m.style.left = Math.max(4, x) + 'px'; m.style.top = Math.max(4, y) + 'px';
+});
+document.addEventListener('mousedown', e => { if (menuOpen() && !e.target.closest('#rmenu')) menuClose(); }, true);
+document.addEventListener('keydown', e => { if (e.key === 'Escape') menuClose(); });
+function copyText(t, msg) {
+  const done = () => toast(msg || ('Copied: ' + t));
+  if (navigator.clipboard && window.isSecureContext) return navigator.clipboard.writeText(t).then(done);
+  const a = document.createElement('textarea'); a.value = t; document.body.appendChild(a); a.select();
+  try { document.execCommand('copy'); done(); } catch (e) {} a.remove();
+}
+function toast(t) {
+  const el = document.getElementById('toast'); el.textContent = t; el.classList.add('on');
+  clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('on'), 2200);
+}
+// ------------------------------------------------------------------ card order: drag a card onto another to swap places
+let ORDER = JSON.parse(localStorage.getItem('re_order') || '[]');
+function sortCards() {
+  const pos = n => { const k = ORDER.indexOf(n); return k < 0 ? 1e6 : k; };
+  S.cards.sort((a, b) => pos(a.name) - pos(b.name));
+}
+let dragName = null, downOnSlot = false;
+document.addEventListener('mousedown', e => { downOnSlot = !!e.target.closest('.slot'); }, true);
+document.addEventListener('dragstart', e => {
+  const c = e.target.closest && e.target.closest('.card');
+  if (!c || downOnSlot) { e.preventDefault(); return; }
+  dragName = c.dataset.name; c.classList.add('drag'); tipHide();
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', dragName);
+});
+document.addEventListener('dragover', e => {
+  const c = e.target.closest('.card');
+  if (!dragName || !c) return;
+  e.preventDefault();
+  document.querySelectorAll('.card.over').forEach(x => x !== c && x.classList.remove('over'));
+  if (c.dataset.name !== dragName) c.classList.add('over');
+});
+document.addEventListener('drop', e => {
+  const c = e.target.closest('.card');
+  if (!dragName || !c) return;
+  e.preventDefault();
+  const names = S.cards.map(x => x.name), a = names.indexOf(dragName), b = names.indexOf(c.dataset.name);
+  if (a >= 0 && b >= 0 && a !== b) {
+    names.splice(b, 0, names.splice(a, 1)[0]);
+    ORDER = [...names, ...ORDER.filter(n => !names.includes(n))];
+    localStorage.setItem('re_order', JSON.stringify(ORDER));
+    sortCards(); lastKey = ''; render();
+  }
+});
+document.addEventListener('dragend', () => {
+  dragName = null;
+  document.querySelectorAll('.card.drag, .card.over').forEach(x => x.classList.remove('drag', 'over'));
+});
+
+// ------------------------------------------------------------------ right-click a name: copy the whole set for GearSwap
+const GS_ORDER = ['main', 'sub', 'range', 'ammo', 'head', 'body', 'hands', 'legs', 'feet', 'neck', 'waist',
+                  'left_ear', 'right_ear', 'left_ring', 'right_ring', 'back'];
+document.addEventListener('contextmenu', e => {
+  const b = e.target.closest('.bub[data-who]');
+  if (!b) return;
+  e.preventDefault(); tipHide();
+  MENU = {set: b.dataset.who};
+  const m = document.getElementById('rmenu');
+  m.innerHTML = `<div class="mt">${esc(b.dataset.who)}</div><div class="mi" onclick="menuDo('copyset')">Copy full set for GearSwap
+     <span class="mk">sets.exported = { main=..., head=... }</span></div>`;
+  m.classList.add('on');
+  let x = e.clientX, y = e.clientY;
+  if (x + m.offsetWidth > innerWidth - 4) x = innerWidth - m.offsetWidth - 4;
+  if (y + m.offsetHeight > innerHeight - 4) y = innerHeight - m.offsetHeight - 4;
+  m.style.left = Math.max(4, x) + 'px'; m.style.top = Math.max(4, y) + 'px';
+});
+const luaStr = t => String(t).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+async function setText(name) {
+  const c = S.cards.find(c => c.name === name);
+  if (!c) return '';
+  const lines = [];
+  for (const slot of GS_ORDER) {
+    const i = GS_SLOT.indexOf(slot), id = c.gear[i];
+    if (!id || id === 65535) continue;
+    const it = DEMO ? {en: 'Item ' + id} : await itemInfo(id), nm = (it && it.en) || ('Item ' + id), augs = (c.augs || [])[i] || [];
+    lines.push(`    ${slot}=` + (augs.length ? `{ name="${nm}", augments={${augs.map(a => `'${luaStr(a)}'`).join(',')},}}` : `"${nm}"`) + ',');
+  }
+  return `sets.exported = {  -- ${name}${c.job ? ' ' + c.job : ''}\n${lines.join('\n')}\n}`;
+}
+
+async function menuDo(what) {
+  if (what === 'copyset') { const m = MENU; menuClose(); if (m) { const t = await setText(m.set); if (t) copyText(t, `${m.set}'s set copied`); } return; }
+  const m = MENU; menuClose();
+  if (!m) return;
+  const it = m.id ? await itemInfo(m.id) : null, nm = (it && it.en) || ('Item ' + m.id);
+  if (what === 'copy') return copyText(nm);
+  if (what === 'copygs') return copyText(`{ name="${nm}", augments={${m.augs.map(a => `'${a.replace(/'/g, "\\'")}'`).join(',')},}}`);
+  if (DEMO) return toast(what + ' (demo)');
+  if (what === 'unequip') {
+    await fetch('/api/equip', {method: 'POST', body: JSON.stringify({name: m.name, idx: m.i, bag: 0, index: 0})});
+    return setTimeout(refresh, 600);
+  }
+  await fetch('/api/lock', {method: 'POST', body: JSON.stringify({name: m.name, idx: m.i, lock: what === 'lock'})});
+  toast(`${m.name}: gs ${what === 'lock' ? 'disable' : 'enable'} ${GS_SLOT[m.i]}`);
+  setTimeout(refresh, 600);
+}
+document.addEventListener('mouseover', e => {
+  if (menuOpen()) return;
+  const el = e.target.closest('.slot[data-card], .row[data-row]');
+  if (el && el !== tipFor) tipShow(el, e.clientX, e.clientY); else if (!el && tipFor) tipHide();
+});
+document.addEventListener('mousemove', e => { if (tipFor) tipPlace(e.clientX, e.clientY); });
+// phones: hold a slot or row for half a second to see its card (the tap still equips / opens the list)
+let hold = null, held = false;
+document.addEventListener('touchstart', e => {
+  const el = e.target.closest('.slot[data-card], .row[data-row]'), t = e.touches[0];
+  held = false; clearTimeout(hold);
+  if (el) hold = setTimeout(() => { held = true; tipShow(el, t.clientX, t.clientY - 60); }, 450);
+}, {passive: true});
+document.addEventListener('touchend', e => { clearTimeout(hold); if (held) { e.preventDefault(); setTimeout(tipHide, 2500); } });
+document.addEventListener('touchmove', () => clearTimeout(hold), {passive: true});
+document.addEventListener('scroll', tipHide, true);
+
+async function equip(name, idx, bag, index) {
+  closePick();
+  await fetch('/api/equip', {method: 'POST', body: JSON.stringify({name, idx, bag, index})});
+  setTimeout(refresh, 600);
+}
+</script>
+</body>
+</html>
